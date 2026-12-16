@@ -21,70 +21,28 @@ if not SUPABASE_URL or not SUPABASE_KEY:
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
-async def run_migration():
+MIGRATION_FILE = "migrations/001_create_perfumes_table.sql"
+
+
+def check_perfumes_table(client: Client) -> bool:
     """
-    Auto-migration: Creates the perfumes table if it doesn't exist.
-    This runs on application startup.
+    Check that the perfumes table exists. Supabase has no way to run raw SQL through
+    its API (there is no built-in exec_sql function), so the table is created once with
+    the migration file in the SQL Editor rather than at startup.
     """
     try:
-        # SQL to create the perfumes table
-        migration_sql = """
-        CREATE TABLE IF NOT EXISTS perfumes (
-            id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-            name TEXT NOT NULL,
-            brand TEXT,
-            release_year INTEGER,
-            gender TEXT,
-            notes_top TEXT[],
-            notes_middle TEXT[],
-            notes_base TEXT[],
-            rating REAL,
-            votes INTEGER,
-            description TEXT,
-            longevity TEXT,
-            sillage TEXT,
-            image_url TEXT,
-            perfume_url TEXT UNIQUE,
-            created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc', NOW())
-        );
-        
-        -- Create index on perfume_url for faster lookups
-        CREATE INDEX IF NOT EXISTS idx_perfumes_url ON perfumes(perfume_url);
-        
-        -- Create index on brand for filtering
-        CREATE INDEX IF NOT EXISTS idx_perfumes_brand ON perfumes(brand);
-        """
-        
-        # Execute migration using raw SQL
-        response = supabase.rpc('exec_sql', {'sql': migration_sql}).execute()
-        print("✅ Database migration completed successfully")
+        response = client.table("perfumes").select("id", count="exact").limit(1).execute()
+        print(f"✅ perfumes table found ({response.count or 0} perfumes)")
         return True
-        
     except Exception as e:
-        # Table might already exist or we're using a different approach
-        print(f"⚠️  Migration note: {str(e)}")
-        print("💡 If table doesn't exist, create it manually in Supabase SQL Editor with:")
-        print("""
-        CREATE TABLE IF NOT EXISTS perfumes (
-            id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-            name TEXT NOT NULL,
-            brand TEXT,
-            release_year INTEGER,
-            gender TEXT,
-            notes_top TEXT[],
-            notes_middle TEXT[],
-            notes_base TEXT[],
-            rating REAL,
-            votes INTEGER,
-            description TEXT,
-            longevity TEXT,
-            sillage TEXT,
-            image_url TEXT,
-            perfume_url TEXT UNIQUE,
-            created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc', NOW())
-        );
-        """)
+        print(f"❌ The perfumes table isn't reachable: {e}")
+        print(f"💡 Create it once: Supabase Dashboard → SQL Editor → run {MIGRATION_FILE}")
         return False
+
+
+async def run_migration():
+    """Startup check that the perfumes table is there (see check_perfumes_table)."""
+    return check_perfumes_table(supabase)
 
 
 async def insert_perfume(perfume_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:

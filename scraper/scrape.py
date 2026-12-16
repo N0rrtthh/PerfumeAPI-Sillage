@@ -13,6 +13,26 @@ import re
 import random
 
 
+# Short words Fragrantica keeps lowercase inside designer names ("Parfums de Marly")
+_LOWER_WORDS = {"de", "du", "des", "di", "da", "del", "la", "le", "les", "of", "the", "and", "et", "von", "van", "y"}
+
+
+def designer_slug(brand_name: str) -> str:
+    """
+    Turn a brand name into the name Fragrantica uses in its designer page address.
+
+    Those addresses are case-sensitive ("/designers/Armaf.html"; "armaf" doesn't exist).
+    A name typed with capitals is kept as typed ("BDK Parfums", "Jean Paul Gaultier");
+    an all-lowercase one is title-cased, leaving short joining words lowercase
+    ("parfums de marly" -> "Parfums-de-Marly"). Spaces become hyphens and "&" is dropped,
+    as on Fragrantica ("Abercrombie & Fitch" -> "Abercrombie-Fitch").
+    """
+    words = brand_name.replace("&", " ").split()
+    if not any(c.isupper() for c in brand_name):
+        words = [w if i > 0 and w in _LOWER_WORDS else w[:1].upper() + w[1:] for i, w in enumerate(words)]
+    return "-".join(words)
+
+
 class FragranticaScraper:
     """
     Scraper for Fragrantica.com perfume database.
@@ -292,10 +312,9 @@ class FragranticaScraper:
         """
         perfume_urls = []
         
-        # Format brand name for URL: replace spaces with hyphens, keep other characters
-        # Examples: "Jean Paul Gaultier" -> "Jean-Paul-Gaultier"
-        #           "Xerjoff" -> "Xerjoff"
-        formatted_brand = brand_name.replace(' ', '-')
+        # Fragrantica's designer addresses are case-sensitive: "armaf" -> "Armaf",
+        # "Jean Paul Gaultier" -> "Jean-Paul-Gaultier" (see designer_slug)
+        formatted_brand = designer_slug(brand_name)
         
         print(f"🔍 Searching for popular perfumes by {brand_name} (up to {limit})...")
         

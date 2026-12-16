@@ -9,7 +9,7 @@ A complete FastAPI application that scrapes perfume data from Fragrantica, store
   - Brand-specific scraping (e.g., Jean Paul Gaultier, Xerjoff, Creed)
   - Multi-brand batch scraping
   - Direct URL scraping (fastest - single perfume)
-- **Supabase Integration**: PostgreSQL database with auto-migration
+- **Supabase Integration**: PostgreSQL database; the table is checked on startup
 - **Authentication**: Supabase JWT-based auth for protected endpoints
 - **FastAPI Backend**: Fast, modern REST API with automatic documentation
 - **CORS Enabled**: Works with any frontend application
@@ -118,7 +118,7 @@ DEBUG=True
 
 ### 5. Create Database Table
 
-The application will attempt to auto-create the table on startup. If that doesn't work, manually create it:
+Create the table once (Supabase can't run raw SQL through its API, so the app only checks on startup that the table is there and tells you if it isn't):
 
 1. Go to your Supabase project
 2. Click **SQL Editor**
@@ -421,8 +421,12 @@ The scraper includes built-in delays to be respectful:
 - Restart the application after changing `.env`
 
 ### "Table 'perfumes' does not exist"
-- Run the SQL migration manually in Supabase SQL Editor
+- Run `migrations/001_create_perfumes_table.sql` once in Supabase SQL Editor (the startup log says so when the table is missing)
 - Check database connection in Supabase dashboard
+
+### Brand scrapes find nothing
+- Fragrantica's designer addresses are case-sensitive. Brand names are title-cased for you (`armaf` → `Armaf`, `parfums de marly` → `Parfums-de-Marly`); a name typed with capitals is used as typed.
+- A `403 Forbidden` in the logs means Fragrantica refused the request.
 
 ### Authentication Issues
 - Verify your token is not expired
@@ -487,5 +491,8 @@ For issues:
 
 ---
 
+## Tests
 
-
+```bash
+python -m unittest discover tests
+```
