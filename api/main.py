@@ -2,7 +2,6 @@
 FastAPI application for Perfume Data API.
 Serves scraped perfume data from Supabase with authentication.
 """
-CORSMiddleware
 from fastapi import FastAPI, HTTPException, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
