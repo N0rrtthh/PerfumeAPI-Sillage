@@ -2,7 +2,7 @@
 FastAPI application for Perfume Data API.
 Serves scraped perfume data from Supabase with authentication.
 """
-
+CORSMiddleware
 from fastapi import FastAPI, HTTPException, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -51,7 +51,8 @@ allowed_origins = [
     frontend_url,
     "http://localhost:5173",  # Local development
     "http://localhost:3000", 
-    "https://perfumapi-frontend.onrender.com" # Alternative local port
+    "https://perfumapi-frontend.onrender.com", # Alternative local port
+    "https://n0rrtthh.github.io"
 ]
 
 app.add_middleware(
