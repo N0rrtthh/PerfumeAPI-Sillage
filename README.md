@@ -329,6 +329,39 @@ Content-Type: application/json
   "notes_base": ["Cedar", "Sandalwood", "Amber"]
 }
 ```
+## Importing the Kaggle dataset
+
+Fragrantica blocks automated requests (see Troubleshooting), so the table can be filled from
+[Fragrantica Perfumes: Ratings, Notes, Votes & More](https://www.kaggle.com/datasets/ledecanteur/fragrantica-perfumes)
+by Le Decanteur (CC BY-NC-SA 4.0: credit it, non-commercial use, share alike). Its data comes
+from Fragrantica, whose terms limit their content to personal, non-commercial use.
+
+1. Download it (a Kaggle sign-in may be needed):
+   ```bash
+   curl -L -o ~/Downloads/fragrantica-perfumes.zip https://www.kaggle.com/api/v1/datasets/download/ledecanteur/fragrantica-perfumes
+   ```
+2. Run `migrations/002_search_indexes.sql` in the Supabase SQL Editor, so searches stay fast on a big table.
+3. Dry run (reads the zip, sends nothing):
+   ```bash
+   python scripts/import_kaggle.py ~/Downloads/fragrantica-perfumes.zip --min-votes 50
+   ```
+4. Write, with `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` in `.env`:
+   ```bash
+   python scripts/import_kaggle.py ~/Downloads/fragrantica-perfumes.zip --min-votes 50 --write
+   ```
+
+Rows are stored the way the scraper stores them (gender `Men`/`Women`/`Unisex`, notes as lists,
+longevity and sillage on a 0–10 scale, descriptions cut to 2,000 characters, `image_url` on
+fimgs.net). Rows already in the table are skipped unless you add `--update-existing`. A failed
+batch stops the run and prints the `--start-at` row to resume from. `--no-descriptions` leaves
+descriptions out, and `--limit N` stops after N perfumes.
+
+| Option | Perfumes | Data sent |
+|---|---|---|
+| everything | 140,228 | about 139 MB |
+| `--min-votes 50` | 38,365 | about 42 MB |
+| `--min-votes 50 --no-descriptions` | 38,365 | about 19 MB |
+
 ## Testing the Scraper
 
 ### Test with 2 Perfumes (Safe)
