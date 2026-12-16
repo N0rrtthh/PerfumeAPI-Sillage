@@ -177,7 +177,13 @@ def make_client():
     key = os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_KEY")
     if not url or not key:
         raise ImportError_("--write needs SUPABASE_URL and SUPABASE_SERVICE_KEY (or SUPABASE_KEY) in the environment or .env")
-    from supabase import create_client
+    try:
+        from supabase import create_client
+    except ImportError as e:
+        raise ImportError_(
+            f"This Python can't load the supabase package ({e}). Install the project's packages first: "
+            "python -m pip install -r requirements.txt"
+        ) from e
     return create_client(url, key)
 
 
