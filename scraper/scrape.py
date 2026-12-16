@@ -13,6 +13,51 @@ import re
 import random
 
 
+class FragranticaChallengeError(Exception):
+    """
+    Fragrantica answered with a Cloudflare JavaScript challenge instead of the page.
+
+    Scraping stops when this is raised: the challenge is not retried or worked around.
+    Carries only what's safe to show (no cookies or headers).
+    """
+
+    def __init__(self, url: str, status_code: int, cf_ray: Optional[str] = None):
+        self.url = url
+        self.status_code = status_code
+        self.cf_ray = cf_ray
+        super().__init__(
+            f"Fragrantica answered {url} with a Cloudflare JavaScript challenge "
+            f"(HTTP {status_code}, cf-mitigated: challenge) instead of the page. "
+            "Scraping stopped; challenges are not retried."
+        )
+
+
+# Only on the challenge page itself: normal Fragrantica pages also load a script from
+# /cdn-cgi/challenge-platform/, so that path is not a sign of a challenge.
+_CHALLENGE_MARKERS = ("<title>just a moment...</title>", "window._cf_chl_opt")
+
+
+def is_cloudflare_challenge(response: requests.Response) -> bool:
+    """
+    True if a response is Cloudflare's JavaScript challenge rather than Fragrantica's page:
+    the cf-mitigated: challenge header Cloudflare sends with it (normally on a 403), or,
+    whatever the status, challenge markup in an HTML body.
+    """
+    if response.headers.get("cf-mitigated", "").strip().lower() == "challenge":
+        return True
+    if "html" not in response.headers.get("content-type", "").lower():
+        return False
+    head = response.text[:20000].lower()
+    return any(marker in head for marker in _CHALLENGE_MARKERS)
+
+
+def raise_if_challenge(response: requests.Response, url: str) -> None:
+    """Raise FragranticaChallengeError if the response is a Cloudflare challenge."""
+    if is_cloudflare_challenge(response):
+        print(f"🛑 Cloudflare challenge for {url} (HTTP {response.status_code}); stopping, not retrying")
+        raise FragranticaChallengeError(url, response.status_code, response.headers.get("cf-ray"))
+
+
 # Short words Fragrantica keeps lowercase inside designer names ("Parfums de Marly")
 _LOWER_WORDS = {"de", "du", "des", "di", "da", "del", "la", "le", "les", "of", "the", "and", "et", "von", "van", "y"}
 
@@ -109,6 +154,7 @@ class FragranticaScraper:
                 
                 print(f"📡 Fetching: {url}")
                 response = self.session.get(url, timeout=15)
+                raise_if_challenge(response, url)  # stop here: never retried, never parsed
                 
                 # Handle rate limiting (429 Too Many Requests)
                 if response.status_code == 429:
@@ -151,6 +197,8 @@ class FragranticaScraper:
                 # Use response.text to let requests handle encoding/decompression
                 return BeautifulSoup(response.text, 'html.parser')
                 
+            except FragranticaChallengeError:
+                raise
             except requests.exceptions.HTTPError as e:
                 if response.status_code == 429 and attempt < self.max_retries - 1:
                     # Already handled above, continue to next attempt
@@ -349,6 +397,7 @@ class FragranticaScraper:
                 headers={'Content-Type': 'application/x-www-form-urlencoded'},
                 timeout=15
             )
+            raise_if_challenge(response, ajax_url)
             
             # Handle rate limiting
             if response.status_code == 429:
@@ -403,6 +452,8 @@ class FragranticaScraper:
             print(f"⏳ Waiting {actual_delay:.1f} seconds...")
             time.sleep(actual_delay)
             
+        except FragranticaChallengeError:
+            raise
         except requests.exceptions.RequestException as e:
             print(f"❌ Error fetching from AJAX endpoint: {str(e)}")
             return []
@@ -728,8 +779,11 @@ class FragranticaScraper:
         try:
             # Rotate User-Agent for initial session
             self.session.headers['User-Agent'] = random.choice(self.user_agents)
-            self.session.get(self.base_url, timeout=15)
+            home = self.session.get(self.base_url, timeout=15)
+            raise_if_challenge(home, self.base_url)  # no point fetching more pages
             time.sleep(3)  # Brief pause after initial connection
+        except FragranticaChallengeError:
+            raise
         except Exception as e:
             print(f"⚠️  Warning: Could not establish initial session: {e}")
         
@@ -778,8 +832,11 @@ class FragranticaScraper:
         try:
             # Rotate User-Agent for initial session
             self.session.headers['User-Agent'] = random.choice(self.user_agents)
-            self.session.get(self.base_url, timeout=15)
+            home = self.session.get(self.base_url, timeout=15)
+            raise_if_challenge(home, self.base_url)  # no point fetching more pages
             time.sleep(3)  # Brief pause after initial connection
+        except FragranticaChallengeError:
+            raise
         except Exception as e:
             print(f"⚠️  Warning: Could not establish initial session: {e}")
         
@@ -871,8 +928,11 @@ class FragranticaScraper:
         try:
             # Rotate User-Agent for initial session
             self.session.headers['User-Agent'] = random.choice(self.user_agents)
-            self.session.get(self.base_url, timeout=15)
+            home = self.session.get(self.base_url, timeout=15)
+            raise_if_challenge(home, self.base_url)  # no point fetching more pages
             time.sleep(3)  # Brief pause after initial connection
+        except FragranticaChallengeError:
+            raise
         except Exception as e:
             print(f"⚠️  Warning: Could not establish initial session: {e}")
         
@@ -891,6 +951,59 @@ class FragranticaScraper:
         
         return perfume_data
     
+    def diagnose(self, url: str) -> Dict[str, Any]:
+        """
+        Make exactly one ordinary GET to a page with this scraper's session, and report
+        what came back. No retries, no delays, nothing changed about the request.
+
+        Only safe fields are returned: no cookies, no request or Set-Cookie headers, and a
+        short preview of the page's visible text (scripts and styles removed).
+        """
+        started = time.time()
+        try:
+            response = self.session.get(url, timeout=15, allow_redirects=True)
+        except requests.exceptions.RequestException as e:
+            return {"requested_url": url, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+        content_type = response.headers.get("content-type", "")
+        challenge = is_cloudflare_challenge(response)
+        preview, title = "", None
+        if "html" in content_type.lower():
+            soup = BeautifulSoup(response.text[:500000], "html.parser")
+            for tag in soup(["script", "style", "noscript", "template"]):
+                tag.decompose()
+            title = soup.title.get_text(" ", strip=True)[:120] if soup.title else None
+            preview = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))[:300]
+        elif content_type.startswith("text/"):
+            preview = re.sub(r"\s+", " ", response.text[:300])
+        og = re.search(r'<meta property="og:title" content="([^"]*)"', response.text[:200000]) if not challenge else None
+        if challenge:
+            verdict = "cloudflare_challenge"
+        elif response.status_code >= 400:
+            verdict = "http_error"
+        elif og and "/perfume/" in response.url:
+            verdict = "perfume_page"
+        elif "html" in content_type.lower():
+            verdict = "html_page"
+        else:
+            verdict = "other"
+        final = requests.utils.urlparse(response.url)
+        return {
+            "requested_url": url,
+            "status": response.status_code,
+            "final_url": f"{final.scheme}://{final.netloc}{final.path}",  # query and fragment dropped
+            "redirects": len(response.history),
+            "content_type": content_type or None,
+            "cf_mitigated": response.headers.get("cf-mitigated"),
+            "cf_ray": response.headers.get("cf-ray"),
+            "server": response.headers.get("server"),
+            "elapsed_ms": round((time.time() - started) * 1000),
+            "bytes": len(response.content),
+            "verdict": verdict,
+            "page_title": title,
+            "og_title": og.group(1)[:160] if og else None,
+            "preview": preview,
+        }
+
     def save_to_json(self, perfumes: List[Dict[str, Any]], filename: str = "data/data.json"):
         """
         Save perfume data to JSON file.

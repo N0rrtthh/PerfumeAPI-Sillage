@@ -114,6 +114,8 @@ SUPABASE_URL=https://xxxxxxxxxxxxx.supabase.co
 SUPABASE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 SUPABASE_SERVICE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 DEBUG=True
+# Optional: limit /diagnostics/fragrantica to these accounts (comma-separated)
+DIAGNOSTICS_ADMIN_EMAILS=you@example.com
 ```
 
 ### 5. Create Database Table
@@ -305,6 +307,13 @@ curl -X POST http://localhost:9000/scrape/url \
 -d '{"perfume_url": "https://www.fragrantica.com/perfume/Xerjoff/White-On-White-Three-76333.html"}'
 ```
 
+#### Check what Fragrantica sends back
+```bash
+GET /diagnostics/fragrantica?url=https://www.fragrantica.com/perfume/Dior/Sauvage-31861.html
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+Makes exactly one ordinary request with the scraper's own session (no retries, nothing bypassed) and returns its `status`, `final_url`, `content_type`, `cf_mitigated`, `cf_ray`, `verdict` (`perfume_page`, `cloudflare_challenge`, `http_error`, `html_page` or `other`) and a 300-character preview of the visible text. Cookies and headers are never returned. Only `https://www.fragrantica.com/` addresses are accepted. If `DIAGNOSTICS_ADMIN_EMAILS` is set, only those accounts may use it; otherwise any signed-in user can.
+
 #### Create Perfume Manually
 ```bash
 POST /perfumes
@@ -427,6 +436,9 @@ The scraper includes built-in delays to be respectful:
 ### Brand scrapes find nothing
 - Fragrantica's designer addresses are case-sensitive. Brand names are title-cased for you (`armaf` → `Armaf`, `parfums de marly` → `Parfums-de-Marly`); a name typed with capitals is used as typed.
 - A `403 Forbidden` in the logs means Fragrantica refused the request.
+
+### "Fragrantica answered … with a Cloudflare JavaScript challenge"
+Fragrantica's Cloudflare protection sent its "Just a moment..." challenge (HTTP 403 with `cf-mitigated: challenge`) instead of the page. The scraper stops at once: it doesn't retry, and challenge pages are never parsed as perfumes. The scrape endpoints answer `502` with `"error": "cloudflare_challenge"`, `upstream_status` and `cf_ray`, and nothing is saved. Fragrantica's terms (section 5.3) forbid getting around access controls; automated access needs their written agreement. Use `/diagnostics/fragrantica` to see what your server receives.
 
 ### Authentication Issues
 - Verify your token is not expired

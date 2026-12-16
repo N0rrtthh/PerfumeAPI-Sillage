@@ -3,6 +3,7 @@ Authentication utilities for Supabase JWT verification.
 Protects sensitive endpoints like scraping and data modification.
 """
 
+import os
 from fastapi import Header, HTTPException, Depends
 from typing import Optional, Dict, Any
 from utils.db import get_supabase_client
@@ -100,3 +101,13 @@ async def verify_admin(user: Dict[str, Any] = Depends(get_current_user)) -> Dict
     
     return user
 
+
+async def verify_diagnostics_access(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    """
+    Who may use the diagnostic endpoints: a signed-in user and, if DIAGNOSTICS_ADMIN_EMAILS
+    is set (comma-separated), only those accounts.
+    """
+    allowed = {e.strip().lower() for e in os.getenv("DIAGNOSTICS_ADMIN_EMAILS", "").split(",") if e.strip()}
+    if allowed and str(user.get("email") or "").lower() not in allowed:
+        raise HTTPException(status_code=403, detail="Diagnostics are limited to the accounts in DIAGNOSTICS_ADMIN_EMAILS")
+    return user

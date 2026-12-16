@@ -3,6 +3,8 @@ FastAPI application for Perfume Data API.
 Serves scraped perfume data from Supabase with authentication.
 """
 from fastapi import FastAPI, HTTPException, Depends, Query
+from fastapi.responses import JSONResponse
+from urllib.parse import urlparse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
@@ -23,12 +25,14 @@ from utils.db import (
     search_perfumes,
     get_perfume_count
 )
-from utils.auth import get_current_user, verify_admin
+from utils.auth import get_current_user, verify_admin, verify_diagnostics_access
 from scraper.scrape import (
     scrape_fragrantica,
     scrape_fragrantica_by_brand,
     scrape_fragrantica_brands,
-    scrape_fragrantica_by_url
+    scrape_fragrantica_by_url,
+    FragranticaChallengeError,
+    FragranticaScraper,
 )
 
 # Load environment variables
@@ -133,6 +137,25 @@ class PerfumeListResponse(BaseModel):
     limit: int
     offset: int
     perfumes: List[PerfumeResponse]
+
+
+def challenge_response(e: FragranticaChallengeError) -> JSONResponse:
+    """
+    502 for a Cloudflare challenge: nothing was scraped and nothing was retried.
+    `detail` is the readable message; `error` is for programs to recognise it.
+    """
+    return JSONResponse(
+        status_code=502,
+        content={
+            "detail": str(e),
+            "error": "cloudflare_challenge",
+            "url": e.url,
+            "upstream_status": e.status_code,
+            "cf_ray": e.cf_ray,
+            "scraped_count": 0,
+            "inserted_count": 0,
+        },
+    )
 
 
 # Startup event
@@ -291,7 +314,10 @@ async def scrape_perfumes(
         print(f"🔍 Starting scrape for {limit} perfumes (requested by user {current_user.get('id', 'unknown')})")
         
         # Run the scraper in a thread to avoid blocking the event loop
-        perfumes = await asyncio.to_thread(scrape_fragrantica, limit=limit)
+        try:
+            perfumes = await asyncio.to_thread(scrape_fragrantica, limit=limit)
+        except FragranticaChallengeError as e:
+            return challenge_response(e)
         
         if not perfumes:
             return {
@@ -347,7 +373,10 @@ async def scrape_brand(
         print(f"🔍 Starting brand scrape for '{brand_name}' with limit {limit} (requested by user {current_user.get('id', 'unknown')})")
         
         # Run the brand scraper in a thread to avoid blocking the event loop
-        perfumes = await asyncio.to_thread(scrape_fragrantica_by_brand, brand_name, limit=limit)
+        try:
+            perfumes = await asyncio.to_thread(scrape_fragrantica_by_brand, brand_name, limit=limit)
+        except FragranticaChallengeError as e:
+            return challenge_response(e)
         
         if not perfumes:
             return {
@@ -414,7 +443,10 @@ async def scrape_multiple_brands(
         print(f"📋 Brands: {', '.join(brands)}")
         
         # Run the multi-brand scraper in a thread to avoid blocking the event loop
-        perfumes = await asyncio.to_thread(scrape_fragrantica_brands, brands, limit_per_brand=limit_per_brand)
+        try:
+            perfumes = await asyncio.to_thread(scrape_fragrantica_brands, brands, limit_per_brand=limit_per_brand)
+        except FragranticaChallengeError as e:
+            return challenge_response(e)
         
         if not perfumes:
             return {
@@ -479,7 +511,10 @@ async def scrape_by_url(
         print(f"🔍 Starting URL scrape for '{perfume_url}' (requested by user {current_user.get('id', 'unknown')})")
         
         # Run the URL scraper in a thread to avoid blocking the event loop
-        perfume = await asyncio.to_thread(scrape_fragrantica_by_url, perfume_url)
+        try:
+            perfume = await asyncio.to_thread(scrape_fragrantica_by_url, perfume_url)
+        except FragranticaChallengeError as e:
+            return challenge_response(e)
         
         if not perfume:
             return {
@@ -509,6 +544,25 @@ async def scrape_by_url(
 
 
 # Statistics endpoint (public)
+@app.get("/diagnostics/fragrantica", tags=["Diagnostics (Auth Required)"])
+async def diagnose_fragrantica(
+    url: str = Query("https://www.fragrantica.com/", description="A Fragrantica page (https://www.fragrantica.com/...)"),
+    current_user: Dict[str, Any] = Depends(verify_diagnostics_access),
+):
+    """
+    Make exactly one ordinary request to a Fragrantica page, with the scraper's own session,
+    and report what came back: status, final URL, content type, the cf-mitigated header and
+    a short preview of the visible text. No retries, nothing bypassed, no cookies returned.
+
+    **Requires authentication** (and, if DIAGNOSTICS_ADMIN_EMAILS is set, one of those accounts).
+    """
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in ("www.fragrantica.com", "fragrantica.com") or parsed.port or parsed.username:
+        raise HTTPException(status_code=400, detail="Only https://www.fragrantica.com/ pages can be diagnosed")
+    print(f"🩺 Diagnostic request for {url} (requested by user {current_user.get('id', 'unknown')})")
+    return await asyncio.to_thread(FragranticaScraper().diagnose, url)
+
+
 @app.get("/stats", tags=["Statistics"])
 async def get_stats():
     """
